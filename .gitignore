@@ -1,0 +1,8 @@
+# Local runtime database, backups, and one-time setup token
+data/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+.env
+node_modules/
+test_bak.sqlite
