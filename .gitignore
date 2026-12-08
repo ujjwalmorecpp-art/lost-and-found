@@ -5,4 +5,5 @@ data/
 *.sqlite-shm
 .env
 node_modules/
+dist/
 test_bak.sqlite

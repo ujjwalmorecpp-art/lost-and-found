@@ -103,6 +103,67 @@ function readJsonBody(req, maxBytes = 65536) {
   });
 }
 
+function applySecurityHeaders(res, isApi = false) {
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  res.setHeader("Permissions-Policy", "camera=(self), microphone=(), geolocation=()");
+  res.setHeader(
+    "Content-Security-Policy",
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://*.supabase.co; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+  );
+  if (isApi) {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
+  }
+}
+
+function serveStatic(req, res, pathname) {
+  const target = pathname === "/" ? "/index.html" : pathname;
+  if (target.includes("\0") || target.includes("..")) {
+    applySecurityHeaders(res, false);
+    res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Forbidden");
+    return;
+  }
+
+  const isAllowedExact = ALLOWED_PUBLIC_FILES.has(target);
+  const isAllowedPrefix = ALLOWED_PUBLIC_PREFIXES.some((p) => target.startsWith(p));
+  if (!isAllowedExact && !isAllowedPrefix) {
+    applySecurityHeaders(res, false);
+    res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Not found");
+    return;
+  }
+
+  const resolved = path.resolve(PUBLIC_ROOT, "." + target);
+  if (!resolved.startsWith(PUBLIC_ROOT + path.sep) && resolved !== path.join(PUBLIC_ROOT, "index.html")) {
+    applySecurityHeaders(res, false);
+    res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Forbidden");
+    return;
+  }
+
+  fs.stat(resolved, (err, stat) => {
+    if (err || !stat.isFile()) {
+      applySecurityHeaders(res, false);
+      res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end("Not found");
+      return;
+    }
+
+    const ext = path.extname(resolved).toLowerCase();
+    const mime = MIME_TYPES[ext] || "application/octet-stream";
+    applySecurityHeaders(res, false);
+    if (target === "/index.html" || target === "/config.js") {
+      res.setHeader("Cache-Control", "no-cache, must-revalidate");
+    } else {
+      res.setHeader("Cache-Control", "public, max-age=3600");
+    }
+    res.writeHead(200, { "Content-Type": mime, "Content-Length": stat.size });
+    fs.createReadStream(resolved).pipe(res);
+  });
+}
+
 function createApp(options = {}) {
   const libraryName = options.libraryName || process.env.LFS_LIBRARY_NAME || "Central Library";
   const db = new StationDatabase({
@@ -127,20 +188,6 @@ function createApp(options = {}) {
       } catch {
         sseClients.delete(client);
       }
-    }
-  }
-
-  function applySecurityHeaders(res, isApi = false) {
-    res.setHeader("X-Frame-Options", "DENY");
-    res.setHeader("X-Content-Type-Options", "nosniff");
-    res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
-    res.setHeader("Permissions-Policy", "camera=(self), microphone=(), geolocation=()");
-    res.setHeader(
-      "Content-Security-Policy",
-      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://*.supabase.co; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
-    );
-    if (isApi) {
-      res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
     }
   }
 
@@ -215,53 +262,6 @@ function createApp(options = {}) {
       return false;
     }
     return true;
-  }
-
-  function serveStatic(req, res, pathname) {
-    let target = pathname === "/" ? "/index.html" : pathname;
-    if (target.includes("\0") || target.includes("..")) {
-      applySecurityHeaders(res, false);
-      res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
-      res.end("Forbidden");
-      return;
-    }
-
-    const isAllowedExact = ALLOWED_PUBLIC_FILES.has(target);
-    const isAllowedPrefix = ALLOWED_PUBLIC_PREFIXES.some((p) => target.startsWith(p));
-    if (!isAllowedExact && !isAllowedPrefix) {
-      applySecurityHeaders(res, false);
-      res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
-      res.end("Not found");
-      return;
-    }
-
-    const resolved = path.resolve(PUBLIC_ROOT, "." + target);
-    if (!resolved.startsWith(PUBLIC_ROOT + path.sep) && resolved !== path.join(PUBLIC_ROOT, "index.html")) {
-      applySecurityHeaders(res, false);
-      res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
-      res.end("Forbidden");
-      return;
-    }
-
-    fs.stat(resolved, (err, stat) => {
-      if (err || !stat.isFile()) {
-        applySecurityHeaders(res, false);
-        res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
-        res.end("Not found");
-        return;
-      }
-
-      const ext = path.extname(resolved).toLowerCase();
-      const mime = MIME_TYPES[ext] || "application/octet-stream";
-      applySecurityHeaders(res, false);
-      if (target === "/index.html" || target === "/config.js") {
-        res.setHeader("Cache-Control", "no-cache, must-revalidate");
-      } else {
-        res.setHeader("Cache-Control", "public, max-age=3600");
-      }
-      res.writeHead(200, { "Content-Type": mime, "Content-Length": stat.size });
-      fs.createReadStream(resolved).pipe(res);
-    });
   }
 
   const server = http.createServer(async (req, res) => {
@@ -734,4 +734,33 @@ if (require.main === module) {
   process.on("SIGTERM", shutdown);
 }
 
-module.exports = { createApp };
+function serverlessFallbackHandler(req, res) {
+  let pathname = "/";
+  try {
+    pathname = new URL(req.url || "/", "http://localhost").pathname;
+  } catch {
+    applySecurityHeaders(res, true);
+    res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
+    res.end(JSON.stringify({ ok: false, error: "Bad URL" }));
+    return;
+  }
+
+  if (pathname.startsWith("/api/")) {
+    applySecurityHeaders(res, true);
+    res.writeHead(404, { "Content-Type": "application/json; charset=utf-8" });
+    res.end(JSON.stringify({ ok: false, mode: "static", error: "Serverless runtime serves static mode only." }));
+    return;
+  }
+
+  if (req.method !== "GET" && req.method !== "HEAD") {
+    applySecurityHeaders(res, false);
+    res.writeHead(405, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Method not allowed");
+    return;
+  }
+
+  serveStatic(req, res, pathname);
+}
+
+serverlessFallbackHandler.createApp = createApp;
+module.exports = serverlessFallbackHandler;

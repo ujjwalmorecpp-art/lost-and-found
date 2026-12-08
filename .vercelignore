@@ -1,0 +1,11 @@
+server.js
+lib/
+test/
+data/
+supabase/
+start.bat
+dist/
+node_modules/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm

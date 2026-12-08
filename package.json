@@ -4,6 +4,7 @@
   "description": "Hackathon-ready campus Lost & Found platform with real SQLite persistence, library responses, and hardened staff authentication.",
   "main": "server.js",
   "scripts": {
+    "build": "node scripts/build-static.js",
     "start": "node server.js",
     "dev": "node server.js",
     "test": "node --test test/*.test.js"
